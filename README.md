@@ -1,31 +1,29 @@
 # Ragas Dataset Converter
 
-Convert RAG evaluation datasets between **RAGAS** (legacy, current and modern schema),
-**TruLens** and **LangSmith** — in the browser, with an explicit report of every field
-that was renamed, flattened or dropped.
+A browser-only tool to migrate older RAGAS datasets to the modern field names, and to flag missing columns and type or shape problems before a metric run.
 
 **Live tool → https://ragasconverter.com/**
 
-No signup. No upload. No server. Evaluation data never leaves the browser tab.
+Nothing is uploaded. No signup. No server. Paste JSON or JSONL, or open a file in the tab. Evaluation data stays in the browser.
+
+The migration renames the older columns:
+
+| Older column | Modern column |
+|---|---|
+| `question` | `user_input` |
+| `contexts` | `retrieved_contexts` |
+| `answer` | `response` |
+| `ground_truth` | `reference` |
+
+An in-between shape still uses `question`, `contexts`, and `answer`, with the expected answer already named `reference`. On the site, leave the target on RAGAS modern. The field-change list shows every rename. The validation list names missing columns, unequal parallel arrays, and a contexts value stored as a plain string instead of a list of strings, with the record index.
+
+The same page includes a short Python snippet for this migration: columnar JSON on stdin, modern JSON on stdout, and missing columns or type problems on stderr. In the browser, unequal arrays are aligned and a string context is wrapped into a one-element list. The snippet renames the columns and prints those problems.
+
+The same page can still convert to and from TruLens and LangSmith when the dataset comes from another framework.
 
 ---
 
-## Why this exists
-
-RAG evaluation frameworks store test datasets in incompatible shapes, and they keep
-drifting apart. RAGAS renamed `ground_truth` to `reference`, and its current
-`SingleTurnSample` calls the question `user_input` and the answer `response`. A dataset
-built from an older tutorial still looks like valid JSON, then fails validation with no
-obvious cause.
-
-Most converters either want an upload, a signup, or silently drop the fields they cannot
-map. This one converts and **tells you what it did**.
-
----
-
-## Field mapping
-
-The same four columns, named differently by every framework:
+## Field names
 
 | Format | Question | Contexts | Answer | Reference |
 |---|---|---|---|---|
@@ -35,54 +33,34 @@ The same four columns, named differently by every framework:
 | **TruLens** | `query` | `expected_chunks` | `expected_response` | — |
 | **LangSmith** | `inputs.question` | `outputs.contexts` | `outputs.answer` | `outputs.reference` |
 
-RAGAS stores datasets as **columnar parallel arrays** — one entry per sample, every array
-the same length. TruLens stores **one record per line item**. LangSmith **nests** each
-example under `inputs` / `outputs`. Converting between them is therefore both a rename and
-a reshape.
+RAGAS stores a dataset as columnar parallel arrays: one entry per sample, every array the same length, and each contexts entry a list of strings (`[["chunk one", "chunk two"]]`). `reference_contexts` is the gold chunks a question was built from. `retrieved_contexts` is what the retriever returned. Context Recall compares the two.
 
-### Collapse rules on the way through
-
-TruLens and LangSmith have no equivalent for RAGAS metadata such as `synthesizer_name`,
-`persona_name`, `query_style` and `reference_contexts`. These are reported as unmapped
-fields rather than dropped silently. `reference` has no TruLens equivalent at all, so a
-RAGAS → TruLens conversion lists it as dropped.
+`TestsetGenerator` exports `user_input`, `reference_contexts`, `reference`, and `synthesizer_name`. Output targeted at RAGAS modern keeps that metadata. TruLens has no field for `reference`, so that conversion omits it, lists it in the field changes, and keeps chunk order.
 
 ---
 
-## What it checks
+## What it flags
 
-Four failure modes silently corrupt retrieval metrics instead of raising an error:
+- **Missing columns** — for example `user_input`, `retrieved_contexts`, `response`, or `reference`.
+- **Contexts stored as a string** — each entry has to be a list of strings.
+- **Unequal parallel arrays** — a short array shifts later rows onto the wrong record. The report includes the record index.
 
-- **Unequal parallel array lengths** — a short array shifts every later row onto the wrong
-  record. Reported with the record index.
-- **`contexts` stored as a plain string** — must be a list of strings
-  (`[["chunk one", "chunk two"]]`, not `["chunk one"]`).
-- **Empty questions or answers** — flagged per record.
-- **Gold contexts in the wrong field** — `reference_contexts` is what a question was built
-  from; `retrieved_contexts` is what your retriever returned. Context Recall compares the
-  two, so swapping them measures the generator instead of the retriever.
-
-It also reports **which RAGAS metrics the dataset can run right now**, and names the fields
-each missing metric needs.
-
----
-
-## Which metrics need a reference
+The page also marks which RAGAS metrics the columns can run, and names the fields still missing.
 
 | Metric | Needs `reference` |
 |---|---|
 | Faithfulness | No |
 | Response Relevancy | No |
 | Aspect Critic / Rubrics | No |
-| Context Recall | **Yes** |
-| Context Precision | **Yes** |
-| Answer Correctness | **Yes** |
-| Factual Correctness | **Yes** |
-| Semantic Similarity | **Yes** |
+| Context Entities Recall | Yes |
+| Context Precision | Yes by default (`LLMContextPrecisionWithoutReference` does not) |
+| Context Recall | Yes |
+| Answer Correctness | Yes |
+| Factual Correctness | Yes |
+| Semantic Similarity | Yes |
+| Noise Sensitivity | Yes |
 
-Without a reference column you can still measure whether an answer is grounded in what was
-retrieved, and whether it addresses the question. You cannot measure whether the retriever
-found the right chunks.
+Full field-by-field breakdown: [RAGAS without ground truth](https://ragasconverter.com/ragas-without-ground-truth/).
 
 ---
 
@@ -93,11 +71,13 @@ found the right chunks.
 - [LangSmith to RAGAS: converting an exported dataset](https://ragasconverter.com/langsmith-to-ragas/)
 - [RAG Converter vs Ragas Dataset Converter](https://ragasconverter.com/ragasconverter-vs-ragconverter/)
 
-Upstream sources this project follows:
-[RAGAS documentation](https://docs.ragas.io/en/stable/concepts/datasets/) ·
-[ragas/dataset_schema.py](https://github.com/vibrantlabsai/ragas/blob/main/src/ragas/dataset_schema.py) ·
-[TruLens](https://www.trulens.org/) ·
-[LangSmith dataset docs](https://docs.langchain.com/langsmith/manage-datasets)
+Field names follow the upstream schema:
+
+- [Evaluation dataset](https://docs.ragas.io/en/stable/concepts/components/eval_dataset/) — `EvaluationDataset` and `SingleTurnSample`
+- [Evaluation schema](https://docs.ragas.io/en/stable/references/evaluation_schema/) — `SingleTurnSample` field definitions
+- [ragas/dataset_schema.py](https://github.com/vibrantlabsai/ragas/blob/main/src/ragas/dataset_schema.py)
+
+TruLens and LangSmith: [TruLens](https://www.trulens.org/) · [LangSmith datasets](https://docs.langchain.com/langsmith/manage-datasets)
 
 ---
 
